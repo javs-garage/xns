@@ -1,0 +1,65 @@
+version: '3.8'
+
+# XNS S3 Storage — Relayer Stack
+# Requires: XNS Relayer binary or Docker image (contact sales@xns.tech)
+
+services:
+  # PostgreSQL — Relayer metadata database
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-relayer}
+      POSTGRES_USER: ${POSTGRES_USER:-relayer}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-relayer}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # XNS Relayer — S3-compatible gateway
+  # TODO: Replace with actual XNS Relayer image once obtained from XNS
+  relayer:
+    image: xns/relayer:latest  # obtain from XNS
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - POSTGRES_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - ACCESS_KEY=${XNS_ENDPOINT_ACCESS_KEY:?Required}
+      - SECRET_KEY=${XNS_ENDPOINT_SECRET_KEY:?Required}
+      - CACHE_PATH=/cache
+      - UPLOAD_WORKERS=${UPLOAD_WORKERS:-60}
+      - ERASURE_DATA=${ERASURE_DATA:-48}
+      - ERASURE_PARITY=${ERASURE_PARITY:-48}
+    volumes:
+      - ${CACHE_PATH:-./cache}:/cache
+      - ./config/relayer.yml:/etc/relayer/config.yml:ro
+    ports:
+      - "9000:9000"   # S3 API endpoint
+      - "${HEALTH_CHECK_PORT:-8080}:8080"  # Health/metrics
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Prometheus — metrics
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+
+volumes:
+  postgres-data:
+  prometheus-data:
