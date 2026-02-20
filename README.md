@@ -1,206 +1,186 @@
-# XNS S3 Storage — BuildStella Instance
+# XNS Setup Guide — OpenClaw Playbook
 
-> Decentralized S3-compatible cloud storage powered by [Xa Net Services](https://xns.tech) on the ScPrime Distributed Datacenter.
+> Complete guide to setting up a **Xa-Miner storage provider** on the [ScPrime / XNS](https://xns.tech) distributed storage network — executed and documented by OpenClaw.
 
-## 🏗️ What Is This?
-
-This repo manages our XNS Relayer instance — our on-premise S3-compatible gateway to the ScPrime distributed storage network. We own 5% of XNS.
-
-### How It Works
-
-```
-Your Apps / Tools (S3 SDK, Veeam, Rclone, etc.)
-        │
-        ▼
-  ┌─────────────┐
-  │  XNS Relayer│  ← Our on-prem instance (this repo)
-  │  (S3 API)   │  - Encrypts data client-side
-  └─────────────┘  - Erasure codes into shards
-        │          - PostgreSQL metadata DB
-        ▼          - Local NVMe cache
-  ScPrime Network  ← Distributed Provider nodes globally
-  (Blockchain-backed smart contracts)
-```
-
-**Key facts:**
-- S3-compatible: works with thousands of existing tools out of the box
-- End-to-end encryption — XNS never sees your data
-- 11 nines durability via erasure coding (48/48 default config)
-- Active Repair automatically re-uploads at-risk shards
-- Beats AWS S3 on throughput: 7+ Gbit/s vs AWS ~4 Gbit/s
+**Ownership:** BuildStella owns 5% of Xa Net Services (XNS).
 
 ---
 
-## 📋 Architecture
+## What Is XNS?
 
-| Component | Description |
-|-----------|-------------|
-| **Relayer** | Our S3 access server — receives uploads, erasure codes, distributes to Providers |
-| **PostgreSQL** | Stores shard maps, user metadata, bucket info, credentials |
-| **NVMe Cache** | Local staging for uploads (can drain overnight) |
-| **Conductor** | XNS central smart contractor — manages storage contracts |
-| **Providers** | Decentralized storage nodes — globally distributed homes/offices |
-| **ScPrime Blockchain** | Auditable contract ledger — storage proofs guarantee data existence |
+Xa Net Services is a decentralized S3-compatible cloud storage platform built on the ScPrime network:
 
-### Erasure Coding (48/48 default)
-- 48 data shards + 48 parity shards = **2x redundancy**
-- Any 48 of 96 shards can recover full data
-- Data is encrypted *before* sharding — Providers see nothing
-- Rows are 4MB sectors; files <4MB are packed together
+- **Providers** — nodes that store encrypted data shards (what we're setting up here)
+- **Relayer** — on-prem S3 gateway for storage customers (future phase)
+- **ScPrime blockchain** — tracks smart contracts and storage proofs
+- End-to-end encrypted, 11 nines durability, faster than AWS S3 (7+ Gbit/s vs ~4 Gbit/s)
+
+**Why run a Provider?**
+- Earn SCP tokens for hosting storage
+- Support the network we're stakeholders in
+- Foundation for the Relayer (S3 gateway phase)
 
 ---
 
-## 🖥️ Hardware Requirements
+## Prerequisites
 
-### Home/Small Office (up to 500 Mbit upload)
-- 4-8 core CPU
-- 8-16 GB RAM
-- SSD (NVMe recommended)
-- Asymmetric internet: 30-50 Mbit/s upload works
+| Requirement | Minimum | Recommended |
+|-------------|---------|-------------|
+| OS | Ubuntu 22.04 LTS | Ubuntu 22.04 LTS |
+| CPU | 4 cores | i9-10900K (20 threads) |
+| RAM | 8 GB | 32 GB |
+| Storage | 500 GB NVMe | 800+ GB NVMe |
+| Network | 30 Mbit upload | 1 Gbit fiber |
 
-### SME / Enterprise (1-10 Gbit)
-| Spec | 1 Gbit | 2.4 Gbit |
-|------|--------|----------|
-| CPU | 8-12 core | 32 core |
-| RAM | 16 GB | 64 GB |
-| Network | Fiber 1 Gbit | Fiber 2.5 Gbit |
-| Disk | NVMe SSD | NVMe RAID |
-
-> **NVMe is non-negotiable above 5 Gbit** — disk IOps spikes to 4500+ during heavy uploads.
+**Accounts needed:**
+- [XNS Console](https://console.xns.tech) account with a **Full License**
+- License registered at [xaminer.net/shop](https://xaminer.net/shop/)
 
 ---
 
-## 🚀 Setup
+## Step 1 — Install Docker
 
-### Prerequisites
-1. Hardware meeting above requirements
-2. PostgreSQL installed and running
-3. XNS account + Relayer license
-4. Endpoint Access Key + Endpoint Secret Key from XNS portal
-
-### Quick Start
 ```bash
-# Clone this repo
-git clone https://github.com/jacob-garage/xns-s3-storage.git
-cd xns-s3-storage
-
-# Copy and configure environment
-cp .env.example .env
-# Edit .env with your XNS credentials and DB settings
-
-# Start the Relayer
-docker-compose up -d
+curl -fsSL https://get.docker.com | sudo bash
+sudo usermod -aG docker $USER
 ```
 
-### Configuration
+---
+
+## Step 2 — Create Storage Directory
+
+Pick a dedicated path on your fastest drive. **Do NOT create multiple folders on the same drive.**
+
 ```bash
-# Key settings in .env:
-XNS_ENDPOINT_URL=       # Your Relayer endpoint
-XNS_ACCESS_KEY=         # From XNS portal (NEVER commit this)
-XNS_SECRET_KEY=         # From XNS portal (NEVER commit this)
-POSTGRES_URL=           # PostgreSQL connection string
-CACHE_PATH=/mnt/nvme/cache  # Local NVMe cache directory
-UPLOAD_WORKERS=60       # Match to CPU thread count (don't exceed)
-ERASURE_DATA=48         # Data shards
-ERASURE_PARITY=48       # Parity shards (48/48 = 2x redundancy)
-```
-
-### Performance Tuning
-- `UPLOAD_WORKERS`: Set close to but not above CPU thread count
-- `ERASURE_DATA:ERASURE_PARITY`: 30:60 = 3x redundancy (higher durability, more cost)
-- Cache size: Set to expected peak upload volume (allows overnight drain)
-- Regional provider selection reduces latency
-
----
-
-## 🔌 S3 App Integrations
-
-The Relayer is S3-compatible. Use these settings in any S3 application:
-
-```
-Endpoint:    https://<your-relayer-url>
-Access Key:  <XNS_ACCESS_KEY>
-Secret Key:  <XNS_SECRET_KEY>
-Region:      us-east-1  (or any valid S3 region string)
-```
-
-### Compatible Apps (tested by XNS)
-- **Backup**: Veeam, Commvault, Duplicati, Restic
-- **File sync**: Rclone, CyberDuck, FileZilla Pro
-- **Dev**: AWS SDK (any language), s3cmd, MinIO client
-- **Media**: Jellyfin, Plex (media libraries)
-- See [S3 App Setups](https://xns.tech/docs/index-s3/) for specific configs
-
----
-
-## 📊 Cost & Revenue
-
-As 5% owners of XNS, we have strategic interest in growing the network.
-
-| Metric | Our Instance | AWS S3 |
-|--------|-------------|--------|
-| Throughput | 7+ Gbit/s | ~4 Gbit/s |
-| Durability | 11 nines (verified math) | 11 nines (claimed) |
-| Encryption | Client-side E2E | Server-side |
-| Data sovereignty | Full | None |
-| Provider lock-in | None | Full |
-
----
-
-## 🔐 Security
-
-- **Never commit credentials** — all keys in `.env` (gitignored)
-- Client-side encryption: data is encrypted before leaving your network
-- Smart contracts are public ledger — verifiable but data-blind
-- Provider nodes cannot read your data (they only have encrypted shards)
-
----
-
-## 📁 Repo Structure
-
-```
-xns-s3-storage/
-├── README.md               # This file
-├── .env.example            # Config template (no real values)
-├── .gitignore              # Keeps secrets safe
-├── docker-compose.yml      # Relayer stack
-├── docs/
-│   ├── ARCHITECTURE.md     # Deep dive into Relayer architecture
-│   ├── HARDWARE.md         # Hardware sizing guide
-│   ├── PERFORMANCE.md      # Tuning and benchmarks
-│   └── INTEGRATIONS.md     # S3 app setup guides
-├── scripts/
-│   ├── setup.sh            # Initial setup script
-│   ├── backup-meta.sh      # PostgreSQL metadata backup
-│   └── health-check.sh     # Relayer health monitoring
-├── monitoring/
-│   └── prometheus/         # Metrics config
-└── config/
-    └── relayer.example.yml # Relayer config template
+sudo mkdir -p /var/xa-miner-storage
 ```
 
 ---
 
-## 🔗 Resources
+## Step 3 — Run the Installer
+
+```bash
+curl -fsSL https://releases.scpri.me/storage_appliance/diy/xm-installer.sh | sudo bash
+```
+
+> ⚠️ **Do NOT use Ctrl-C to copy the URL** — it kills the installer. Highlight to copy.
+
+The installer outputs a URL like `http://<your-ip>:8111` — open it in a browser.
+
+**Keep the terminal open until it shows "Installer Finished".**
+
+---
+
+## Step 4 — Browser Setup Wizard
+
+1. **Welcome** → click **Next**
+2. **Installation type** → click **Fresh Installation**
+3. **Application Folder**:
+   - Default path `/root/xa-miner` is fine
+   - Change **port** if 80 is in use (we use `9001`)
+   - > Fix: Vue reactive input requires native event dispatch — triple-click field, type new value, then blur
+4. **Storage Folders** → click **Add Storage Folder**
+   - Navigate to your storage path (e.g. `/var/xa-miner-storage`)
+   - Click **Select Folder**
+5. **Confirm** → verify paths → click **Finish**
+
+Installation pulls Docker image and starts the container (~2-3 min).
+
+**Success:** `http://<your-ip>:9001` is now your Xa-Miner UI.
+
+---
+
+## Step 5 — Xa-Miner Initial Setup
+
+Navigate to `http://<your-ip>:9001`:
+
+1. **Wait for blockchain sync** — downloads ~2.87 GB consensus data
+2. **Save wallet seed phrase** — download PDF, store securely (needed to send SCP coins)
+3. **Register** — enter your XNS account email → click **Register**
+4. **Ports** — defaults `4282` (Hosting) + `4283` (Relayer) are fine for first provider
+5. **Dashboard** — copy your **Provider ID** from the top of the dashboard
+
+---
+
+## Step 6 — Assign License in XNS Console
+
+1. Go to [console.xns.tech/licenses](https://console.xns.tech/licenses)
+2. Find your license (e.g. ID **1125** — XMBASIC)
+3. Click **Claim** and paste your Provider ID
+4. License status changes from `Unused` → `Active`
+
+---
+
+## Step 7 — Open Firewall Ports
+
+The Xa-Miner needs incoming connections from ScPrime providers.
+
+### Host firewall (if UFW is active)
+```bash
+sudo ufw allow 4282/tcp comment 'Xa-Miner Hosting'
+sudo ufw allow 4283/tcp comment 'Xa-Miner Relayer'
+```
+
+### Router / UniFi port forwarding
+Add two port forwarding rules pointing to your machine's local IP:
+
+| Protocol | External Port | Internal IP | Internal Port | Description |
+|----------|--------------|-------------|---------------|-------------|
+| TCP | 4282 | 192.168.1.135 | 4282 | Xa-Miner Hosting |
+| TCP | 4283 | 192.168.1.135 | 4283 | Xa-Miner Relayer |
+
+> In UniFi: **Network → Firewall & Security → Port Forwarding → Create New**
+
+---
+
+## Step 8 — Verify
+
+```bash
+# Check container is running
+sudo docker ps | grep xa-miner
+
+# Check ports are listening
+ss -tlnp | grep -E '4282|4283|9001'
+
+# Test external connectivity (from outside your network)
+curl -v telnet://<your-public-ip>:4282
+```
+
+---
+
+## Our Setup
+
+| Item | Value |
+|------|-------|
+| Machine | Freja — Intel i9-10900K, 32GB RAM, 953GB NVMe |
+| IP | 192.168.1.135 |
+| Xa-Miner UI | http://192.168.1.135:9001 |
+| Storage path | /var/xa-miner-storage |
+| Hosting port | 4282 |
+| Relayer port | 4283 |
+| Docker container | `xa-miner` (scprime/xaminer:stable) |
+| License | #1125 XMBASIC — pending assignment |
+
+---
+
+## Next Phase — Relayer (S3 Gateway)
+
+Once the Provider is running and earning, the next phase is deploying the **Relayer** — our on-prem S3-compatible gateway that lets us (and customers) use standard S3 tools against the XNS network.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full system overview.
+
+---
+
+## Resources
 
 | Resource | URL |
 |----------|-----|
-| XNS Website | https://xns.tech |
-| Documentation | https://xns.tech/docs/index-documents/ |
-| S3 App Setups | https://xns.tech/docs/index-s3/ |
-| Relayer Overview | https://xns.tech/relayer-overview/ |
-| Durability Deep Dive | https://xns.tech/durability/ |
-| Erasure Code Explainer | https://xns.tech/erasure-code-overview/ |
-| Performance Benchmarks | https://xns.tech/upload-throughput-evaluation/ |
+| XNS Docs | https://xns.tech/docs/index-documents/ |
+| Xa-Miner Install Guide | https://xaminer.net/docs/linux-full-license-software-fresh-installation-guide/ |
+| Xa-Miner UI Walkthrough | https://xaminer.net/docs/ui-walkthru/ |
+| XNS Console | https://console.xns.tech |
 | ScPrime Network | https://scpri.me |
-
----
-
-## 👥 Team
-
-- **Project Lead**: Jacob V. Schmidt (CEO)
-- **Infrastructure**: Freja (Chief Backend Hardcore Operations)
-- **GitHub/Integrations**: Friday (SVP)
+| Relayer Overview | https://xns.tech/relayer-overview/ |
 
 ---
 
